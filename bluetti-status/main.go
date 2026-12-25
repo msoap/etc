@@ -33,7 +33,10 @@ const usage = `Bluetti power station status over Bluetooth
 
 Usage:
   bluetti-status scan                      list nearby BLE devices
-  bluetti-status read <address> [options]  read the current status
+  bluetti-status read [address] [options]  read the current status
+
+The default address is taken from the BLUETTI_DEV environment variable,
+or from a BLUETTI_DEV=address line in ~/.config/bluetti-status.conf
 
 Run "bluetti-status read -h" to see the options.
 `
@@ -102,7 +105,7 @@ func parseReadOptions(args []string) (readOptions, error) {
 
 	fs := flag.NewFlagSet("read", flag.ContinueOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: bluetti-status read <address> [options]")
+		fmt.Fprintln(fs.Output(), "Usage: bluetti-status read [address] [options]")
 		fs.PrintDefaults()
 	}
 	fs.Func("encryption", "encryption `mode`: auto, on or off (default auto)", func(v string) error {
@@ -131,7 +134,7 @@ func parseReadOptions(args []string) (readOptions, error) {
 	})
 	watch := fs.Uint("watch", 0, "repeat every `N` seconds")
 	fs.BoolVar(&opts.json, "json", false, "print JSON")
-	fs.BoolVar(&opts.verbose, "verbose", false, "also show raw registers and whether encryption is used")
+	fs.BoolVar(&opts.verbose, "verbose", false, "also read and show alarms, lifetime energy, AC details, ECO mode, power lifting,\nraw registers and whether encryption is used")
 
 	// The flag package stops at the first positional argument, but options may follow the address.
 	var positional []string
@@ -145,13 +148,20 @@ func parseReadOptions(args []string) (readOptions, error) {
 		positional = append(positional, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(positional) != 1 {
-		err := errors.New("read needs exactly one address")
+	var err error
+	switch len(positional) {
+	case 0:
+		opts.address, err = defaultAddress()
+	case 1:
+		opts.address = positional[0]
+	default:
+		err = errors.New("read needs only one address")
+	}
+	if err != nil {
 		fmt.Fprintln(fs.Output(), err)
 		fs.Usage()
 		return readOptions{}, err
 	}
-	opts.address = positional[0]
 	opts.watch = time.Duration(*watch) * time.Second
 	return opts, nil
 }
@@ -178,7 +188,7 @@ func read(ctx context.Context, opts readOptions) error {
 	opts.color = supportsColor(os.Stdout)
 	modes := opts.modes
 	for {
-		regs, encrypted, err := fetchAny(ctx, opts.address, modes)
+		regs, encrypted, err := fetchAny(ctx, opts.address, modes, opts.verbose)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -207,9 +217,9 @@ func read(ctx context.Context, opts readOptions) error {
 
 // fetchAny tries the encryption modes in order. It moves on only when the
 // station did not start the handshake; other errors don't depend on the mode.
-func fetchAny(ctx context.Context, address string, modes []bool) (regs map[uint16]uint16, encrypted bool, err error) {
+func fetchAny(ctx context.Context, address string, modes []bool, verbose bool) (regs map[uint16]uint16, encrypted bool, err error) {
 	for _, encrypted = range modes {
-		regs, err = fetch(ctx, address, encrypted)
+		regs, err = fetch(ctx, address, encrypted, verbose)
 		if !errors.Is(err, errNoChallenge) {
 			break
 		}

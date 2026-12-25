@@ -14,18 +14,23 @@ Usage
 -----
 
     bluetti-status scan                      # list nearby BLE devices
-    bluetti-status read <address> [options]  # read the current status
+    bluetti-status read [address] [options]  # read the current status
 
     -watch N
         Repeat every N seconds
     -json
         Print JSON
     -verbose
-        Also show raw registers and whether encryption is used
+        Also read and show alarms and faults, lifetime energy, grid frequency, AC output voltage
+        and frequency, ECO mode, power lifting, raw registers and whether encryption is used
     -encryption mode
         Encryption mode: auto, on or off (default auto)
     -time-unit unit
         Unit of the time registers (104/105): 0.1h or min (default 0.1h)
+
+The address can be omitted if it is saved in the `BLUETTI_DEV` environment variable or in the `~/.config/bluetti-status.conf` file (the variable takes precedence):
+
+    BLUETTI_DEV=<address>
 
 Example of output:
 
@@ -33,14 +38,19 @@ Example of output:
       Bluetti AC180
 
       Battery   85 %  █████████████████░░░  charging
+               Voltage          27.1 V
+               Current          10.4 A
+               Temperature        25 °C
+               Health            100 %
+               Charge mode    standard
 
-      Input    Grid             350 W  230.1 V
-               DC / solar         0 W    0.0 V
+      Input    Grid              350 W  230.1 V   1.5 A
+               DC / solar          0 W    0.0 V
 
-      Output   AC                45 W
-               DC                12 W
+      Output   AC                 45 W  on
+               DC                 12 W  on
 
-      Time     To full          1.2 h
+      Time     To full           1.2 h
 
 Notes
 -----
@@ -50,6 +60,9 @@ Notes
   * On macOS the terminal needs permission to use Bluetooth
   * Battery status is one of: idle, charging, discharging, floating. Time to full is shown only when charging, time to empty only when discharging (JSON always has both)
   * If the time to full/empty doesn't match the station's display, try `-time-unit min`: some models may use minutes
-  * Input voltages are shown only if the station provides them, values below 0.5 V are shown as 0 (JSON has them as is)
+  * Values that the station doesn't provide are not shown
+  * Input voltages below 0.5 V are shown as 0, input currents and grid frequency are shown only when there is input power (JSON has them as is)
+  * JSON has the additional values only with `-verbose`
+  * The scale of the battery voltage differs between models, it is detected from the value. The battery current is assumed to be in 0.1 A
 
-The protocol details (encryption, registers) are ported from the bluetti-bt-lib Python library.
+The protocol details (encryption, registers) are ported from the [bluetti-bt-lib](https://github.com/Patrick762/bluetti-bt-lib), [bluetti-bt-connect-lib](https://github.com/Ellmondo/bluetti-bt-connect-lib) and [voltkeeper](https://github.com/mikemccllstr/voltkeeper) projects.

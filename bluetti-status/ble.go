@@ -49,7 +49,7 @@ func scanDevices(ctx context.Context, timeout time.Duration, found func(bluetoot
 }
 
 // fetch connects to the station, reads the registers and disconnects.
-func fetch(ctx context.Context, address string, encrypted bool) (map[uint16]uint16, error) {
+func fetch(ctx context.Context, address string, encrypted, verbose bool) (map[uint16]uint16, error) {
 	var target *bluetooth.Address
 	err := scanDevices(ctx, findTimeout, func(r bluetooth.ScanResult) bool {
 		if target != nil || !strings.EqualFold(r.Address.String(), address) {
@@ -79,7 +79,7 @@ func fetch(ctx context.Context, address string, encrypted bool) (map[uint16]uint
 		return nil, err
 	}
 	defer l.close()
-	return readRegisters(ctx, l, encrypted)
+	return readRegisters(ctx, l, encrypted, verbose)
 }
 
 func connect(ctx context.Context, addr bluetooth.Address) (bluetooth.Device, error) {

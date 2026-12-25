@@ -16,7 +16,7 @@ const (
 
 const (
 	groupWidth = 7
-	labelWidth = 12 // fits "Register 100"
+	labelWidth = 13 // fits "Register 6003"
 	valueWidth = 6
 	barWidth   = 20
 )
@@ -32,6 +32,13 @@ func supportsColor(f *os.File) bool {
 	}
 	info, err := f.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // render lays the status out in columns: group, label, right-aligned value, unit.
@@ -61,21 +68,45 @@ func render(s status, verbose, color bool) string {
 		}
 		out.WriteString(line + "\n")
 	}
-	watts := func(group, label string, w uint32) { row(group, label, fmt.Sprint(w), "W", "") }
-	input := func(group, label string, w uint32, v *float64) {
-		note := ""
+	// text is a row with words in place of the value and the unit.
+	text := func(group, label, value string) {
+		out.WriteString("  " + paint(bold, fmt.Sprintf("%-*s", groupWidth, group)) +
+			"  " + fmt.Sprintf("%-*s", labelWidth, label) + "  " + value + "\n")
+	}
+	input := func(group, label string, w uint32, v, a, hz *float64) {
+		var notes []string
 		if v != nil {
 			volts := *v
 			if volts < minVoltage {
 				volts = 0
 			}
-			note = fmt.Sprintf("%5.1f V", volts)
+			notes = append(notes, fmt.Sprintf("%5.1f V", volts))
 		}
-		row(group, label, fmt.Sprint(w), "W", note)
+		if a != nil && w > 0 {
+			notes = append(notes, fmt.Sprintf("%4.1f A", *a))
+		}
+		if hz != nil && w > 0 {
+			notes = append(notes, fmt.Sprintf("%.1f Hz", *hz))
+		}
+		row(group, label, fmt.Sprint(w), "W", strings.Join(notes, "  "))
 	}
-	hours := func(group, label string, h float64) {
-		row(group, label, fmt.Sprintf("%.1f", h), "h", "")
+	output := func(group, label string, w uint32, on *bool, v, hz *float64) {
+		var notes []string
+		if on != nil {
+			notes = append(notes, fmt.Sprintf("%-3s", onOff(*on)))
+		}
+		if v != nil {
+			notes = append(notes, fmt.Sprintf("%5.1f V", *v))
+		}
+		if hz != nil {
+			notes = append(notes, fmt.Sprintf("%.1f Hz", *hz))
+		}
+		row(group, label, fmt.Sprint(w), "W", strings.TrimRight(strings.Join(notes, "  "), " "))
 	}
+	decimal := func(group, label string, v float64, unit string) {
+		row(group, label, fmt.Sprintf("%.1f", v), unit, "")
+	}
+	hours := func(group, label string, h float64) { decimal(group, label, h, "h") }
 
 	level := green
 	switch {
@@ -94,12 +125,24 @@ func render(s status, verbose, color bool) string {
 	fmt.Fprintf(&out, "  %s  %s %s  %s  %s\n", paint(bold, fmt.Sprintf("%-*s", groupWidth, "Battery")),
 		paint(bold, fmt.Sprintf("%3d", s.SOCPercent)), paint(dim, "%"), paint(level, bar), s.BatteryStatus)
 
+	decimal("", "Voltage", s.BatteryV, "V")
+	decimal("", "Current", s.BatteryA, "A")
+	if s.BatteryTempC != nil {
+		row("", "Temperature", fmt.Sprint(*s.BatteryTempC), "°C", "")
+	}
+	if s.HealthPercent != 0 {
+		row("", "Health", fmt.Sprint(s.HealthPercent), "%", "")
+	}
+	if s.ChargingMode != "" {
+		text("", "Charge mode", s.ChargingMode)
+	}
+
 	out.WriteString("\n")
-	input("Input", "Grid", s.ACInW, s.ACInV)
-	input("", "DC / solar", s.DCInW, s.DCInV)
+	input("Input", "Grid", s.ACInW, s.ACInV, s.ACInA, s.ACInHz)
+	input("", "DC / solar", s.DCInW, s.DCInV, s.DCInA, nil)
 	out.WriteString("\n")
-	watts("Output", "AC", s.ACOutW)
-	watts("", "DC", s.DCOutW)
+	output("Output", "AC", s.ACOutW, s.ACOutOn, s.ACOutV, s.ACOutHz)
+	output("", "DC", s.DCOutW, s.DCOutOn, nil, nil)
 
 	// Only the time that applies now; none when the battery is idle or floating.
 	switch s.BatteryStatus {
@@ -116,11 +159,51 @@ func render(s status, verbose, color bool) string {
 	}
 
 	if verbose {
+		if e := s.EnergyKWh; e != nil {
+			out.WriteString("\n")
+			decimal("Energy", "From grid", e.ACIn, "kWh")
+			decimal("", "From solar", e.DCIn, "kWh")
+			decimal("", "AC output", e.ACOut, "kWh")
+			decimal("", "DC output", e.DCOut, "kWh")
+		}
+
+		if s.ACEco != nil && s.DCEco != nil {
+			eco := func(e ecoMode) string {
+				return fmt.Sprintf("%-3s  %s", onOff(e.On), paint(dim, fmt.Sprintf("%d h below %d W", e.Hours, e.Watts)))
+			}
+			out.WriteString("\n")
+			text("ECO", "AC", eco(*s.ACEco))
+			text("", "DC", eco(*s.DCEco))
+		}
+		if s.PowerLifting != nil {
+			out.WriteString("\n")
+			text("Lifting", "Power", onOff(*s.PowerLifting))
+		}
+
+		list := func(group string, names []string) {
+			if names == nil {
+				return // not read
+			}
+			out.WriteString("\n")
+			style := red
+			if len(names) == 0 {
+				style, names = dim, []string{"none"}
+			}
+			for _, name := range names {
+				out.WriteString("  " + paint(bold, fmt.Sprintf("%-*s", groupWidth, group)) + "  " + paint(style, name) + "\n")
+				group = ""
+			}
+		}
+		list("Alarms", s.Alarms)
+		list("Faults", s.Faults)
+
 		out.WriteString("\n")
 		group := "Raw"
 		for _, r := range rawRegisters {
-			row(group, fmt.Sprintf("Register %d", r), fmt.Sprint(s.Raw[r]), "", "")
-			group = ""
+			if v, ok := s.Raw[r]; ok {
+				row(group, fmt.Sprintf("Register %d", r), fmt.Sprint(v), "", "")
+				group = ""
+			}
 		}
 	}
 	out.WriteString("\n")

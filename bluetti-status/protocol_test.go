@@ -38,7 +38,15 @@ func newFakeStation(t *testing.T, encrypted bool) *fakeStation {
 		regs: map[uint16]uint16{100: 520, 101: 12, 102: 87, 103: 1, 104: 15, 105: 123,
 			110: 0x4341, 111: 0x3831, 112: 0x0030, // "AC180"
 			140: 5, 142: 0x1170, 143: 1, 144: 200, 146: 950,
-			1213: 245, 1314: 2301}}
+			1213: 245, 1214: 82, 1314: 2301, 1315: 41,
+			2011: 1, 2012: 0, 2020: 2,
+			6003: 5200, 6004: 12, 6005: 87, 6006: 98, 6007: 0, 6008: 34,
+			6115: 218, 6116: 3249, 6117: 3251, 6118: 1, 6119: 1, 6120: 61, 6121: 63,
+			// Verbose mode only.
+			1300: 500, 1500: 499, 1511: 2298,
+			2014: 1, 2015: 4, 2016: 6, 2017: 0, 2018: 2, 2019: 10, 2021: 1,
+			150: 131, 152: 307, 154: 1, 155: 1, 156: 579,
+			126: 1 << 14, 129: 1 << 3, 137: 1 << 5}}
 	if encrypted {
 		challenge := []byte{1, 2, 3, 4}
 		f.s.answerChallenge(challenge)
@@ -138,29 +146,100 @@ func (f *fakeStation) answer(cmd []byte) {
 	f.send(binary.LittleEndian.AppendUint16(resp, crc16(resp)))
 }
 
-func readFrom(t *testing.T, f *fakeStation, encrypted bool) (map[uint16]uint16, error) {
+func readFrom(t *testing.T, f *fakeStation, encrypted, verbose bool) (map[uint16]uint16, error) {
 	saved := stationKey
 	stationKey, _ = f.signer.PublicKey.Bytes()
 	defer func() { stationKey = saved }()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	return readRegisters(ctx, f, encrypted)
+	return readRegisters(ctx, f, encrypted, verbose)
 }
 
 func TestRead(t *testing.T) {
-	const want = `{"model":"AC180","soc_percent":87,"battery_status":"charging","dc_in_w":200,"ac_in_w":950,"dc_in_v":24.5,"ac_in_v":230.1,"dc_out_w":5,"ac_out_w":70000,` +
-		`"hours_to_full":1.5,"hours_to_empty":12.3,"raw":{"100":520,"101":12,"103":1,"104":15,"105":123}}`
-	for name, encrypted := range map[string]bool{"plain": false, "encrypted": true} {
+	const (
+		common = `{"model":"AC180","soc_percent":87,"battery_status":"charging","battery_v":52,"battery_a":1.2,"battery_temp_c":23,"battery_health_percent":98,"charging_mode":"turbo",` +
+			`"dc_in_w":200,"ac_in_w":950,"dc_in_v":24.5,"ac_in_v":230.1,"dc_in_a":8.2,"ac_in_a":4.1,"dc_out_w":5,"ac_out_w":70000,"dc_out_on":false,"ac_out_on":true,` +
+			`"hours_to_full":1.5,"hours_to_empty":12.3,`
+		extra = `"ac_in_hz":50,"ac_out_v":229.8,"ac_out_hz":49.9,"dc_eco":{"on":true,"hours":4,"watts":6},"ac_eco":{"on":false,"hours":2,"watts":10},"power_lifting":true,` +
+			`"energy_kwh":{"dc_out":13.1,"ac_out":30.7,"dc_in":6553.7,"ac_in":57.9},` +
+			`"alarms":["Grid not connected","Unknown (register 129, bit 3)"],"faults":["BMS communication failure"],`
+		raw = `"raw":{"100":520,"101":12,"103":1,"104":15,"105":123,` +
+			`"6003":5200,"6004":12,"6005":87,"6006":98,"6007":0,"6008":34,` +
+			`"6115":218,"6116":3249,"6117":3251,"6118":1,"6119":1,"6120":61,"6121":63}}`
+
+		normal = common + raw
+		full   = common + extra + raw
+	)
+	for name, tc := range map[string]struct {
+		encrypted, verbose bool
+		want               string
+	}{
+		"plain":             {want: normal},
+		"encrypted":         {encrypted: true, want: normal},
+		"plain verbose":     {verbose: true, want: full},
+		"encrypted verbose": {encrypted: true, verbose: true, want: full},
+	} {
 		t.Run(name, func(t *testing.T) {
-			regs, err := readFrom(t, newFakeStation(t, encrypted), encrypted)
+			regs, err := readFrom(t, newFakeStation(t, tc.encrypted), tc.encrypted, tc.verbose)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _ := json.Marshal(decode(regs, 0.1))
-			if string(got) != want {
-				t.Errorf("got  %s\nwant %s", got, want)
+			s := decode(regs, 0.1)
+			t.Log("\n" + render(s, tc.verbose, false))
+			got, _ := json.Marshal(s)
+			if string(got) != tc.want {
+				t.Errorf("got  %s\nwant %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBatteryScaleAndSign(t *testing.T) {
+	for raw, want := range map[uint16]float64{265: 26.5, 2730: 27.3, 5350: 53.5, 535: 53.5} {
+		if got := batteryVolts(raw); got != want {
+			t.Errorf("batteryVolts(%d) = %v, want %v", raw, got, want)
+		}
+	}
+	if got := decode(map[uint16]uint16{101: 0xFFF6}, 0.1).BatteryA; got != -1 {
+		t.Errorf("current %v, want -1", got)
+	}
+}
+
+func TestBatteryTemperature(t *testing.T) {
+	for name, tc := range map[string]struct {
+		average, highest uint16
+		want             string
+	}{
+		"average": {average: 66, want: "26 °C"},
+		"highest": {highest: 69, want: "29 °C"},
+		"both":    {average: 66, highest: 69, want: "26 °C"},
+		"none":    {},
+	} {
+		out := render(decode(map[uint16]uint16{regPackTemp: tc.average, regPackMaxTemp: tc.highest}, 0.1), false, false)
+		if strings.Contains(out, "Temperature") != (tc.want != "") || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q in:\n%s", name, tc.want, out)
+		}
+	}
+}
+
+func TestInputDetailsOnlyWhenActive(t *testing.T) {
+	for _, watts := range []uint16{0, 100} {
+		out := render(decode(map[uint16]uint16{144: watts, 146: watts, regDCInCurrent: 12, regACInCurrent: 34, regGridFrequency: 500}, 0.1), true, false)
+		for _, detail := range []string{" 1.2 A", " 3.4 A", "50.0 Hz"} {
+			if strings.Contains(out, detail) != (watts > 0) {
+				t.Errorf("%d W, %q shown when it should not be, or missing:\n%s", watts, detail, out)
+			}
+		}
+	}
+}
+
+func TestNoAlarms(t *testing.T) {
+	regs := map[uint16]uint16{alarmBlock.start: 0, faultBlock.start: 0}
+	if out := render(decode(regs, 0.1), true, false); strings.Count(out, "none\n") != 2 {
+		t.Errorf("want no alarms and no faults:\n%s", out)
+	}
+	if out := render(decode(nil, 0.1), true, false); strings.Contains(out, "Alarms") || strings.Contains(out, "Faults") {
+		t.Errorf("alarms shown without being read:\n%s", out)
 	}
 }
 
@@ -178,7 +257,7 @@ func TestSkipsMissingVoltages(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFakeStation(t, false)
 				f.refuse, f.ignore = tc.refuse, tc.ignore
-				regs, err := readRegisters(t.Context(), f, false)
+				regs, err := readRegisters(t.Context(), f, false, false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -196,14 +275,14 @@ func TestSkipsMissingVoltages(t *testing.T) {
 
 	f := newFakeStation(t, false)
 	f.refuse = 144
-	if _, err := readRegisters(t.Context(), f, false); err == nil {
+	if _, err := readRegisters(t.Context(), f, false, false); err == nil {
 		t.Error("no error when a required register is refused")
 	}
 }
 
 func TestRejectsUntrustedStation(t *testing.T) {
 	f := newFakeStation(t, true)
-	if _, err := readRegisters(t.Context(), f, true); err == nil {
+	if _, err := readRegisters(t.Context(), f, true, false); err == nil {
 		t.Error("accepted a key that was not signed by the station's key")
 	}
 }
@@ -225,6 +304,8 @@ func TestParseResponseErrors(t *testing.T) {
 }
 
 func TestReadOptionsAfterAddress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // no default address
+	t.Setenv(addressKey, "")
 	opts, err := parseReadOptions([]string{"ABC", "-watch", "30", "-json", "-verbose"})
 	if err != nil || opts.address != "ABC" || opts.watch != 30*time.Second || !opts.json || !opts.verbose || len(opts.modes) != 2 {
 		t.Errorf("got %+v, %v", opts, err)
@@ -239,7 +320,7 @@ func TestReadOptionsAfterAddress(t *testing.T) {
 func TestRawRegistersOnlyWhenVerbose(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
 		var out bytes.Buffer
-		if err := show(&out, decode(nil, 0.1), readOptions{verbose: verbose}); err != nil {
+		if err := show(&out, decode(map[uint16]uint16{100: 520}, 0.1), readOptions{verbose: verbose}); err != nil {
 			t.Fatal(err)
 		}
 		if got := bytes.Contains(out.Bytes(), []byte("Register 100")); got != verbose {
@@ -312,8 +393,8 @@ func TestRenderAlignsColumns(t *testing.T) {
 			units++
 		}
 	}
-	if units != 6 {
-		t.Errorf("%d rows with units, want 6", units)
+	if units != 8 {
+		t.Errorf("%d rows with units, want 8", units)
 	}
 
 	colored := render(s, true, true)
