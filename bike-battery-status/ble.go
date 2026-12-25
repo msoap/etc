@@ -15,7 +15,10 @@ import (
 const (
 	findTimeout     = 10 * time.Second
 	connectAttempts = 3
+	linkAttempts    = 3
 )
+
+var errNotBattery = errors.New("this does not look like a battery with a JBD (XiaoXiang) board")
 
 var (
 	adapter    = bluetooth.DefaultAdapter
@@ -68,18 +71,35 @@ func fetch(ctx context.Context, address string, trace func(string, []byte)) (sta
 		return status{}, errors.New("device not found: check the address and close the phone app")
 	}
 
-	dev, err := connect(ctx, *target)
-	if err != nil {
-		return status{}, fmt.Errorf("connecting: %w", err)
-	}
-	defer disconnect(dev)
-
-	l, err := openLink(dev)
+	l, err := connectLink(ctx, *target)
 	if err != nil {
 		return status{}, err
 	}
+	defer disconnect(l.dev)
 	defer l.close()
 	return readStatus(ctx, l, trace)
+}
+
+// connectLink connects to the battery and prepares it for reading. A new
+// connection sometimes stalls until discovery times out, only reconnecting helps then.
+func connectLink(ctx context.Context, addr bluetooth.Address) (*bleLink, error) {
+	var lastErr error
+	for range linkAttempts {
+		dev, err := connect(ctx, addr)
+		if err != nil {
+			return nil, fmt.Errorf("connecting: %w", err)
+		}
+		l, err := openLink(dev)
+		if err == nil {
+			return l, nil
+		}
+		disconnect(dev)
+		if errors.Is(err, errNotBattery) {
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 func connect(ctx context.Context, addr bluetooth.Address) (bluetooth.Device, error) {
@@ -141,7 +161,7 @@ func openLink(dev bluetooth.Device) (*bleLink, error) {
 		}
 	}
 	if !haveNotify || !haveWrite {
-		return nil, errors.New("this does not look like a battery with a JBD (XiaoXiang) board")
+		return nil, errNotBattery
 	}
 
 	err = l.notify.EnableNotifications(func(data []byte) {
