@@ -23,6 +23,7 @@ Little things moved from [github gists](https://gist.github.com/msoap).
   * [ai-expenses](./ai-expenses) - utility for show expenses with OpenAI API and Google Gemini API
   * [http-trace](./http-trace) - utility for show http request trace in terminal
   * [webarchive-extract](./webarchive-extract) - utility for extract from webarchive files
+  * [bluetti-status](./bluetti-status) - utility for show status of Bluetti power station over Bluetooth
 
 Docker images:
 ==============
