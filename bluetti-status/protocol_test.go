@@ -157,7 +157,7 @@ func readFrom(t *testing.T, f *fakeStation, encrypted, verbose bool) (map[uint16
 
 func TestRead(t *testing.T) {
 	const (
-		common = `{"model":"AC180","soc_percent":87,"battery_status":"charging","battery_v":52,"battery_a":1.2,"battery_temp_c":23,"battery_health_percent":98,"charging_mode":"turbo",` +
+		common = `{"model":"AC180","soc_percent":87,"battery_status":"charging","battery_v":52,"battery_a":1.2,"battery_temp_c":23,"battery_health_percent":98,"battery_cycles":34,"charging_mode":"turbo",` +
 			`"dc_in_w":200,"ac_in_w":950,"dc_in_v":24.5,"ac_in_v":230.1,"dc_in_a":8.2,"ac_in_a":4.1,"dc_out_w":5,"ac_out_w":70000,"dc_out_on":false,"ac_out_on":true,` +
 			`"hours_to_full":1.5,"hours_to_empty":12.3,`
 		extra = `"ac_in_hz":50,"ac_out_v":229.8,"ac_out_hz":49.9,"dc_eco":{"on":true,"hours":4,"watts":6},"ac_eco":{"on":false,"hours":2,"watts":10},"power_lifting":true,` +
@@ -230,6 +230,18 @@ func TestInputDetailsOnlyWhenActive(t *testing.T) {
 				t.Errorf("%d W, %q shown when it should not be, or missing:\n%s", watts, detail, out)
 			}
 		}
+	}
+}
+
+func TestHidesZeroEnergy(t *testing.T) {
+	regs := map[uint16]uint16{regEnergy: 0, regEnergy + 4: 18}
+	out := render(decode(regs, 0.1), true, false)
+	if !regexp.MustCompile(`(?m)^  Energy   From solar +1\.8 kWh$`).MatchString(out) || strings.Count(out, "kWh") != 1 {
+		t.Errorf("want only the solar total:\n%s", out)
+	}
+	regs[regEnergy+4] = 0
+	if out := render(decode(regs, 0.1), true, false); strings.Contains(out, "Energy") {
+		t.Errorf("want no energy section:\n%s", out)
 	}
 }
 

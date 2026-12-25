@@ -133,6 +133,9 @@ func render(s status, verbose, color bool) string {
 	if s.HealthPercent != 0 {
 		row("", "Health", fmt.Sprint(s.HealthPercent), "%", "")
 	}
+	if s.BatteryCycles != nil {
+		row("", "Cycles", fmt.Sprint(*s.BatteryCycles), "", "")
+	}
 	if s.ChargingMode != "" {
 		text("", "Charge mode", s.ChargingMode)
 	}
@@ -160,11 +163,20 @@ func render(s status, verbose, color bool) string {
 
 	if verbose {
 		if e := s.EnergyKWh; e != nil {
-			out.WriteString("\n")
-			decimal("Energy", "From grid", e.ACIn, "kWh")
-			decimal("", "From solar", e.DCIn, "kWh")
-			decimal("", "AC output", e.ACOut, "kWh")
-			decimal("", "DC output", e.DCOut, "kWh")
+			group := "Energy"
+			for _, total := range []struct {
+				label string
+				kWh   float64
+			}{{"From grid", e.ACIn}, {"From solar", e.DCIn}, {"AC output", e.ACOut}, {"DC output", e.DCOut}} {
+				if total.kWh == 0 {
+					continue // some stations don't count all of them
+				}
+				if group != "" {
+					out.WriteString("\n")
+				}
+				decimal(group, total.label, total.kWh, "kWh")
+				group = ""
+			}
 		}
 
 		if s.ACEco != nil && s.DCEco != nil {

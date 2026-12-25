@@ -37,7 +37,7 @@ var optionalBlocks = []block{
 	{regACInVoltage, 2},  // voltage, current
 	{regACSwitch, 2},     // AC, DC
 	{regChargingMode, 1}, // charging mode
-	{regPack, 6},         // voltage, current, SOC, health, temperature, unknown
+	{regPack, 6},         // voltage, current, SOC, health, temperature, cycles
 	{regPackItem, 7},     // unknown, then lowest and highest: cell voltage, its number, temperature
 }
 
@@ -73,6 +73,7 @@ const (
 )
 
 // From voltkeeper, src/voltkeeper/core/devices/v2_base.py.
+// Some stations count only the solar input here, the other totals stay at 0.
 const regEnergy = 150 // 32-bit totals in 0.1 kWh
 
 // From bluetti-bt-connect-lib, devices/ep2000.py and tests/ebox_status_test.py.
@@ -81,6 +82,7 @@ const (
 	regPack       = 6003 // all packs together
 	regPackHealth = 6006 // in percent
 	regPackTemp   = 6007 // 0 on some stations
+	regPackCycles = 6008 // only voltkeeper has this one, not confirmed
 	// One pack. 6115 is the average temperature on EP2000, but not on portable stations.
 	regPackItem = 6115
 	// Not from the library: 6120 and 6121 look like the lowest and the highest temperature
@@ -354,6 +356,7 @@ type status struct {
 	BatteryA      float64  `json:"battery_a"`
 	BatteryTempC  *int     `json:"battery_temp_c,omitempty"`
 	HealthPercent uint16   `json:"battery_health_percent,omitempty"` // 0 when unknown
+	BatteryCycles *uint16  `json:"battery_cycles,omitempty"`
 	ChargingMode  string   `json:"charging_mode,omitempty"`
 	DCInW         uint32   `json:"dc_in_w"`
 	ACInW         uint32   `json:"ac_in_w"`
@@ -471,6 +474,9 @@ func decode(regs map[uint16]uint16, hoursPerUnit float64) status {
 		Raw:          make(map[uint16]uint16),
 	}
 	s.HealthPercent = regs[regPackHealth]
+	if has(regPackCycles) {
+		s.BatteryCycles = new(regs[regPackCycles])
+	}
 	if has(regChargingMode) {
 		s.ChargingMode = chargingMode(regs[regChargingMode])
 	}

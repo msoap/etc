@@ -42,6 +42,7 @@ Example of output:
                Current          10.4 A
                Temperature        25 °C
                Health            100 %
+               Cycles             34
                Charge mode    standard
 
       Input    Grid              350 W  230.1 V   1.5 A
@@ -63,6 +64,8 @@ Notes
   * Values that the station doesn't provide are not shown
   * Input voltages below 0.5 V are shown as 0, input currents and grid frequency are shown only when there is input power (JSON has them as is)
   * JSON has the additional values only with `-verbose`
+  * Lifetime energy totals that are 0 are not shown, because some stations don't count all of them (JSON has them as is)
+  * The cycle count is not confirmed, it may be something else on some stations
   * The scale of the battery voltage differs between models, it is detected from the value. The battery current is assumed to be in 0.1 A
 
 The protocol details (encryption, registers) are ported from the [bluetti-bt-lib](https://github.com/Patrick762/bluetti-bt-lib), [bluetti-bt-connect-lib](https://github.com/Ellmondo/bluetti-bt-connect-lib) and [voltkeeper](https://github.com/mikemccllstr/voltkeeper) projects.
