@@ -24,6 +24,7 @@ Little things moved from [github gists](https://gist.github.com/msoap).
   * [http-trace](./http-trace) - utility for show http request trace in terminal
   * [webarchive-extract](./webarchive-extract) - utility for extract from webarchive files
   * [bluetti-status](./bluetti-status) - utility for show status of Bluetti power station over Bluetooth
+  * [bike-battery-status](./bike-battery-status) - utility for show status of e-bike battery over Bluetooth
 
 Docker images:
 ==============
