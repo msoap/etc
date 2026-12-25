@@ -231,11 +231,30 @@ func crc16(data []byte) uint16 {
 	return crc
 }
 
+const (
+	batteryIdle        = "idle"
+	batteryCharging    = "charging"
+	batteryDischarging = "discharging"
+	batteryFloating    = "floating" // full, kept topped up
+	batteryUnknown     = "unknown"
+)
+
+// batteryStatus names the value of register 103.
+// The values are from voltkeeper, src/voltkeeper/cli/status.py.
+func batteryStatus(v uint16) string {
+	names := []string{batteryIdle, batteryCharging, batteryDischarging, batteryFloating}
+	if int(v) < len(names) {
+		return names[v]
+	}
+	return batteryUnknown
+}
+
 type status struct {
-	Model      string `json:"model"`
-	SOCPercent uint16 `json:"soc_percent"`
-	DCInW      uint32 `json:"dc_in_w"`
-	ACInW      uint32 `json:"ac_in_w"`
+	Model         string `json:"model"`
+	SOCPercent    uint16 `json:"soc_percent"`
+	BatteryStatus string `json:"battery_status"`
+	DCInW         uint32 `json:"dc_in_w"`
+	ACInW         uint32 `json:"ac_in_w"`
 	// Voltages are nil when the station doesn't provide them.
 	DCInV        *float64 `json:"dc_in_v,omitempty"`
 	ACInV        *float64 `json:"ac_in_v,omitempty"`
@@ -243,7 +262,7 @@ type status struct {
 	ACOutW       uint32   `json:"ac_out_w"`
 	HoursToFull  float64  `json:"hours_to_full"`
 	HoursToEmpty float64  `json:"hours_to_empty"`
-	// Raw values: the meaning of these registers needs checking against the app.
+	// Raw register values, to help with stations that decode differently.
 	Raw map[uint16]uint16 `json:"raw"`
 }
 
@@ -278,17 +297,18 @@ func decode(regs map[uint16]uint16, hoursPerUnit float64) status {
 		return &v
 	}
 	s := status{
-		Model:        modelName(regs),
-		SOCPercent:   regs[102],
-		DCInW:        u32(144),
-		ACInW:        u32(146),
-		DCInV:        volts(regDCInVoltage),
-		ACInV:        volts(regACInVoltage),
-		DCOutW:       u32(140),
-		ACOutW:       u32(142),
-		HoursToFull:  hours(104),
-		HoursToEmpty: hours(105),
-		Raw:          make(map[uint16]uint16),
+		Model:         modelName(regs),
+		SOCPercent:    regs[102],
+		BatteryStatus: batteryStatus(regs[103]),
+		DCInW:         u32(144),
+		ACInW:         u32(146),
+		DCInV:         volts(regDCInVoltage),
+		ACInV:         volts(regACInVoltage),
+		DCOutW:        u32(140),
+		ACOutW:        u32(142),
+		HoursToFull:   hours(104),
+		HoursToEmpty:  hours(105),
+		Raw:           make(map[uint16]uint16),
 	}
 	for _, r := range rawRegisters {
 		s.Raw[r] = regs[r]

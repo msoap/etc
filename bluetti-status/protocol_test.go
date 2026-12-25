@@ -148,7 +148,7 @@ func readFrom(t *testing.T, f *fakeStation, encrypted bool) (map[uint16]uint16, 
 }
 
 func TestRead(t *testing.T) {
-	const want = `{"model":"AC180","soc_percent":87,"dc_in_w":200,"ac_in_w":950,"dc_in_v":24.5,"ac_in_v":230.1,"dc_out_w":5,"ac_out_w":70000,` +
+	const want = `{"model":"AC180","soc_percent":87,"battery_status":"charging","dc_in_w":200,"ac_in_w":950,"dc_in_v":24.5,"ac_in_v":230.1,"dc_out_w":5,"ac_out_w":70000,` +
 		`"hours_to_full":1.5,"hours_to_empty":12.3,"raw":{"100":520,"101":12,"103":1,"104":15,"105":123}}`
 	for name, encrypted := range map[string]bool{"plain": false, "encrypted": true} {
 		t.Run(name, func(t *testing.T) {
@@ -248,9 +248,44 @@ func TestRawRegistersOnlyWhenVerbose(t *testing.T) {
 	}
 }
 
+func TestTimeDependsOnBatteryStatus(t *testing.T) {
+	for reg, want := range map[uint16]struct {
+		status      string
+		full, empty bool
+	}{
+		0: {status: "idle"},
+		1: {status: "charging", full: true},
+		2: {status: "discharging", empty: true},
+		3: {status: "floating"},
+		9: {status: "unknown", full: true, empty: true},
+	} {
+		out := render(decode(map[uint16]uint16{103: reg}, 0.1), false, false)
+		if !strings.Contains(out, "  "+want.status+"\n") ||
+			strings.Contains(out, "To full") != want.full || strings.Contains(out, "To empty") != want.empty {
+			t.Errorf("register 103 = %d, want %+v, got:\n%s", reg, want, out)
+		}
+	}
+}
+
+func TestHidesVoltageNoise(t *testing.T) {
+	for reg, want := range map[uint16]struct{ text, json string }{
+		2: {"  0.0 V", `"dc_in_v":0.2,`},
+		4: {"  0.0 V", `"dc_in_v":0.4,`},
+		5: {"  0.5 V", `"dc_in_v":0.5,`},
+	} {
+		s := decode(map[uint16]uint16{regDCInVoltage: reg}, 0.1)
+		if out := render(s, false, false); !strings.Contains(out, want.text) {
+			t.Errorf("register %d: want %q in:\n%s", reg, want.text, out)
+		}
+		if out, _ := json.Marshal(s); !strings.Contains(string(out), want.json) {
+			t.Errorf("register %d: want %s in %s", reg, want.json, out)
+		}
+	}
+}
+
 func TestRenderAlignsColumns(t *testing.T) {
 	volts := 230.1
-	s := status{Model: "AC180", SOCPercent: 87, ACInW: 950, ACInV: &volts, DCOutW: 5, HoursToFull: 1.5, HoursToEmpty: 12.3}
+	s := status{Model: "AC180", SOCPercent: 87, BatteryStatus: batteryUnknown, ACInW: 950, ACInV: &volts, DCOutW: 5, HoursToFull: 1.5, HoursToEmpty: 12.3}
 	plain := render(s, true, false)
 	t.Log(plain)
 
@@ -259,7 +294,7 @@ func TestRenderAlignsColumns(t *testing.T) {
 		t.Errorf("first line %q", title)
 	}
 	battery, table, _ := strings.Cut(strings.TrimPrefix(table, "\n"), "\n")
-	if want := "  Battery   87 %  █████████████████░░░"; battery != want {
+	if want := "  Battery   87 %  █████████████████░░░  unknown"; battery != want {
 		t.Errorf("battery row %q, want %q", battery, want)
 	}
 	units := 0

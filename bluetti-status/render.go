@@ -21,6 +21,10 @@ const (
 	barWidth   = 20
 )
 
+// minVoltage is the lowest input voltage shown as is. Stations report
+// a few tenths of a volt with nothing connected, which is shown as 0.
+const minVoltage = 0.5
+
 // supportsColor reports whether f is a terminal that should get colors.
 func supportsColor(f *os.File) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
@@ -61,12 +65,16 @@ func render(s status, verbose, color bool) string {
 	input := func(group, label string, w uint32, v *float64) {
 		note := ""
 		if v != nil {
-			note = fmt.Sprintf("%5.1f V", *v)
+			volts := *v
+			if volts < minVoltage {
+				volts = 0
+			}
+			note = fmt.Sprintf("%5.1f V", volts)
 		}
 		row(group, label, fmt.Sprint(w), "W", note)
 	}
 	hours := func(group, label string, h float64) {
-		row(group, label, fmt.Sprintf("%.1f", h), "h", "(unverified)")
+		row(group, label, fmt.Sprintf("%.1f", h), "h", "")
 	}
 
 	level := green
@@ -83,8 +91,8 @@ func render(s status, verbose, color bool) string {
 		model = "(unknown model)"
 	}
 	out.WriteString("  " + paint(bold, "Bluetti "+model) + "\n\n")
-	fmt.Fprintf(&out, "  %s  %s %s  %s\n", paint(bold, fmt.Sprintf("%-*s", groupWidth, "Battery")),
-		paint(bold, fmt.Sprintf("%3d", s.SOCPercent)), paint(dim, "%"), paint(level, bar))
+	fmt.Fprintf(&out, "  %s  %s %s  %s  %s\n", paint(bold, fmt.Sprintf("%-*s", groupWidth, "Battery")),
+		paint(bold, fmt.Sprintf("%3d", s.SOCPercent)), paint(dim, "%"), paint(level, bar), s.BatteryStatus)
 
 	out.WriteString("\n")
 	input("Input", "Grid", s.ACInW, s.ACInV)
@@ -92,9 +100,20 @@ func render(s status, verbose, color bool) string {
 	out.WriteString("\n")
 	watts("Output", "AC", s.ACOutW)
 	watts("", "DC", s.DCOutW)
-	out.WriteString("\n")
-	hours("Time", "To full", s.HoursToFull)
-	hours("", "To empty", s.HoursToEmpty)
+
+	// Only the time that applies now; none when the battery is idle or floating.
+	switch s.BatteryStatus {
+	case batteryCharging:
+		out.WriteString("\n")
+		hours("Time", "To full", s.HoursToFull)
+	case batteryDischarging:
+		out.WriteString("\n")
+		hours("Time", "To empty", s.HoursToEmpty)
+	case batteryUnknown:
+		out.WriteString("\n")
+		hours("Time", "To full", s.HoursToFull)
+		hours("", "To empty", s.HoursToEmpty)
+	}
 
 	if verbose {
 		out.WriteString("\n")

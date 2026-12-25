@@ -32,7 +32,7 @@ Example of output:
     $ bluetti-status read <address>
       Bluetti AC180
 
-      Battery   85 %  █████████████████░░░
+      Battery   85 %  █████████████████░░░  charging
 
       Input    Grid             350 W  230.1 V
                DC / solar         0 W    0.0 V
@@ -40,8 +40,7 @@ Example of output:
       Output   AC                45 W
                DC                12 W
 
-      Time     To full          1.2 h  (unverified)
-               To empty         0.0 h  (unverified)
+      Time     To full          1.2 h
 
 Notes
 -----
@@ -49,7 +48,8 @@ Notes
   * On macOS the address is a UUID assigned by the system, not a MAC address, use `scan` to find it
   * Close the Bluetti phone app while reading
   * On macOS the terminal needs permission to use Bluetooth
-  * Time to full/empty is not verified against the app yet, try `-time-unit min` if the values look wrong
-  * Input voltages are shown only if the station provides them
+  * Battery status is one of: idle, charging, discharging, floating. Time to full is shown only when charging, time to empty only when discharging (JSON always has both)
+  * If the time to full/empty doesn't match the station's display, try `-time-unit min`: some models may use minutes
+  * Input voltages are shown only if the station provides them, values below 0.5 V are shown as 0 (JSON has them as is)
 
 The protocol details (encryption, registers) are ported from the bluetti-bt-lib Python library.
