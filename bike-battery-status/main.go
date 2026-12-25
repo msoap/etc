@@ -159,6 +159,8 @@ func read(ctx context.Context, opts readOptions) error {
 		return err
 	}
 	opts.color = supportsColor(os.Stdout)
+	// With -verbose the raw data comes before the status and must not be erased.
+	clearFirst := opts.watch > 0 && !opts.json && !opts.verbose && supportsANSI(os.Stdout)
 	var trace func(string, []byte)
 	if opts.verbose {
 		trace = func(direction string, p []byte) { fmt.Fprintf(os.Stderr, "%s % x\n", direction, p) }
@@ -169,6 +171,10 @@ func read(ctx context.Context, opts readOptions) error {
 			return ctx.Err()
 		}
 		if err == nil {
+			// Only now, so that the previous status stays on the screen while reading.
+			if clearFirst {
+				fmt.Print(clearScreen)
+			}
 			err = show(os.Stdout, s, opts)
 		}
 		if opts.watch == 0 {

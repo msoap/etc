@@ -25,9 +25,17 @@ const (
 // a few tenths of a volt with nothing connected, which is shown as 0.
 const minVoltage = 0.5
 
+// clearScreen moves the cursor to the top left corner and clears the screen, but not the scrollback.
+const clearScreen = "\x1b[H\x1b[2J"
+
 // supportsColor reports whether f is a terminal that should get colors.
 func supportsColor(f *os.File) bool {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	return os.Getenv("NO_COLOR") == "" && supportsANSI(f)
+}
+
+// supportsANSI reports whether f is a terminal that understands control sequences.
+func supportsANSI(f *os.File) bool {
+	if os.Getenv("TERM") == "dumb" {
 		return false
 	}
 	info, err := f.Stat()

@@ -186,6 +186,7 @@ func read(ctx context.Context, opts readOptions) error {
 		return err
 	}
 	opts.color = supportsColor(os.Stdout)
+	clearFirst := opts.watch > 0 && !opts.json && supportsANSI(os.Stdout)
 	modes := opts.modes
 	for {
 		regs, encrypted, err := fetchAny(ctx, opts.address, modes, opts.verbose)
@@ -193,6 +194,10 @@ func read(ctx context.Context, opts readOptions) error {
 			return ctx.Err()
 		}
 		if err == nil {
+			// Only now, so that the previous status stays on the screen while reading.
+			if clearFirst {
+				fmt.Print(clearScreen)
+			}
 			if len(modes) > 1 {
 				if opts.verbose {
 					fmt.Fprintln(os.Stderr, "Encryption:", map[bool]string{true: "yes", false: "no"}[encrypted])
