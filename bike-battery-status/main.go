@@ -27,7 +27,18 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
-const scanTime = 8 * time.Second
+const (
+	scanTime    = 8 * time.Second
+	scanTimeout = 30 * time.Second // includes turning Bluetooth on
+
+	defaultReadTimeout = 30 // seconds
+
+	// How long to wait for a clean disconnect after a timeout or an interrupt.
+	stopGrace = 3 * time.Second
+	// With -watch a stuck reading ends the program, so first let the library's
+	// own 10 second timeouts expire.
+	watchStopGrace = 15 * time.Second
+)
 
 const usage = `E-bike battery status over Bluetooth
 
@@ -44,6 +55,7 @@ Run "bike-battery-status read -h" to see the options.
 type readOptions struct {
 	address string
 	watch   time.Duration
+	timeout time.Duration // for each reading
 	json    bool
 	verbose bool
 	color   bool
@@ -106,6 +118,7 @@ func parseReadOptions(args []string) (readOptions, error) {
 		fs.PrintDefaults()
 	}
 	watch := fs.Uint("watch", 0, "repeat every `N` seconds")
+	timeout := fs.Uint("timeout", defaultReadTimeout, "give up a reading after `N` seconds")
 	fs.BoolVar(&opts.json, "json", false, "print JSON")
 	fs.BoolVar(&opts.verbose, "verbose", false, "print the raw data exchanged with the battery to stderr")
 
@@ -130,32 +143,46 @@ func parseReadOptions(args []string) (readOptions, error) {
 	default:
 		err = errors.New("read needs only one address")
 	}
+	if err == nil && *timeout == 0 {
+		err = errors.New("the timeout must be at least 1 second")
+	}
 	if err != nil {
 		fmt.Fprintln(fs.Output(), err)
 		fs.Usage()
 		return readOptions{}, err
 	}
 	opts.watch = time.Duration(*watch) * time.Second
+	opts.timeout = time.Duration(*timeout) * time.Second
 	return opts, nil
 }
 
 func scan(ctx context.Context) error {
-	if err := enableBluetooth(); err != nil {
-		return err
-	}
-	seen := make(map[string]bool)
-	return scanDevices(ctx, scanTime, func(r bluetooth.ScanResult) bool {
-		addr := r.Address.String()
-		if name := r.LocalName(); name != "" && !seen[addr] {
-			seen[addr] = true
-			fmt.Printf("%s  %s\n", addr, name)
+	_, err := withDeadline(ctx, scanTimeout, stopGrace, func(ctx context.Context) (struct{}, error) {
+		if err := enableBluetooth(); err != nil {
+			return struct{}{}, err
 		}
-		return false
+		seen := make(map[string]bool)
+		return struct{}{}, scanDevices(ctx, scanTime, func(r bluetooth.ScanResult) bool {
+			addr := r.Address.String()
+			if name := r.LocalName(); name != "" && !seen[addr] {
+				seen[addr] = true
+				fmt.Printf("%s  %s\n", addr, name)
+			}
+			return false
+		})
 	})
+	return err
 }
 
 func read(ctx context.Context, opts readOptions) error {
-	if err := enableBluetooth(); err != nil {
+	grace := stopGrace
+	if opts.watch > 0 {
+		grace = watchStopGrace
+	}
+	_, err := withDeadline(ctx, opts.timeout, grace, func(context.Context) (struct{}, error) {
+		return struct{}{}, enableBluetooth()
+	})
+	if err != nil {
 		return err
 	}
 	opts.color = supportsColor(os.Stdout)
@@ -166,9 +193,14 @@ func read(ctx context.Context, opts readOptions) error {
 		trace = func(direction string, p []byte) { fmt.Fprintf(os.Stderr, "%s % x\n", direction, p) }
 	}
 	for {
-		s, err := fetch(ctx, opts.address, trace)
+		s, err := withDeadline(ctx, opts.timeout, grace, func(ctx context.Context) (status, error) {
+			return fetch(ctx, opts.address, trace)
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, errStuck) {
+			return err // further readings would get stuck too
 		}
 		if err == nil {
 			// Only now, so that the previous status stays on the screen while reading.

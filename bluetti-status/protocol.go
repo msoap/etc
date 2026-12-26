@@ -157,11 +157,15 @@ type client struct {
 	session *session // nil when the connection is not encrypted
 }
 
-func (c *client) handshake(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+func (c *client) handshake(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, handshakeTimeout)
 	defer cancel()
 	for !c.session.ready() {
 		if _, err := c.receive(ctx); err != nil {
+			// When the overall time is up, it doesn't mean that the station is not encrypted.
+			if parent.Err() != nil {
+				return parent.Err()
+			}
 			if errors.Is(err, context.DeadlineExceeded) {
 				if !c.session.started() {
 					return errNoChallenge

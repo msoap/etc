@@ -89,7 +89,7 @@ func connectLink(ctx context.Context, addr bluetooth.Address) (*bleLink, error) 
 		if err != nil {
 			return nil, fmt.Errorf("connecting: %w", err)
 		}
-		l, err := openLink(dev)
+		l, err := openLink(ctx, dev)
 		if err == nil {
 			return l, nil
 		}
@@ -139,7 +139,7 @@ type bleLink struct {
 	noResponse    bool // the board only accepts writes without response
 }
 
-func openLink(dev bluetooth.Device) (*bleLink, error) {
+func openLink(ctx context.Context, dev bluetooth.Device) (*bleLink, error) {
 	services, err := dev.DiscoverServices(nil)
 	if err != nil {
 		return nil, fmt.Errorf("discovering services: %w", err)
@@ -147,6 +147,9 @@ func openLink(dev bluetooth.Device) (*bleLink, error) {
 	l := &bleLink{dev: dev, notifications: make(chan []byte, 64)}
 	var haveNotify, haveWrite bool
 	for _, svc := range services {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		chars, err := svc.DiscoverCharacteristics(nil)
 		if err != nil {
 			return nil, fmt.Errorf("discovering characteristics: %w", err)
@@ -162,6 +165,9 @@ func openLink(dev bluetooth.Device) (*bleLink, error) {
 	}
 	if !haveNotify || !haveWrite {
 		return nil, errNotBattery
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	err = l.notify.EnableNotifications(func(data []byte) {

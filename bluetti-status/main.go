@@ -27,7 +27,20 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
-const scanTime = 8 * time.Second
+const (
+	scanTime    = 8 * time.Second
+	scanTimeout = 30 * time.Second // includes turning Bluetooth on
+
+	// In seconds. Finding out that a station is not encrypted takes a whole
+	// handshakeTimeout and a second connection.
+	defaultReadTimeout = 60
+
+	// How long to wait for a clean disconnect after a timeout or an interrupt.
+	stopGrace = 3 * time.Second
+	// With -watch a stuck reading ends the program, so first let the library's
+	// own 10 second timeouts expire.
+	watchStopGrace = 15 * time.Second
+)
 
 const usage = `Bluetti power station status over Bluetooth
 
@@ -46,6 +59,7 @@ type readOptions struct {
 	modes        []bool // encryption settings to try
 	hoursPerUnit float64
 	watch        time.Duration
+	timeout      time.Duration // for each reading
 	json         bool
 	verbose      bool
 	color        bool
@@ -133,6 +147,7 @@ func parseReadOptions(args []string) (readOptions, error) {
 		return nil
 	})
 	watch := fs.Uint("watch", 0, "repeat every `N` seconds")
+	timeout := fs.Uint("timeout", defaultReadTimeout, "give up a reading after `N` seconds")
 	fs.BoolVar(&opts.json, "json", false, "print JSON")
 	fs.BoolVar(&opts.verbose, "verbose", false, "also read and show alarms, lifetime energy, AC details, ECO mode, power lifting,\nraw registers and whether encryption is used")
 
@@ -157,41 +172,60 @@ func parseReadOptions(args []string) (readOptions, error) {
 	default:
 		err = errors.New("read needs only one address")
 	}
+	if err == nil && *timeout == 0 {
+		err = errors.New("the timeout must be at least 1 second")
+	}
 	if err != nil {
 		fmt.Fprintln(fs.Output(), err)
 		fs.Usage()
 		return readOptions{}, err
 	}
 	opts.watch = time.Duration(*watch) * time.Second
+	opts.timeout = time.Duration(*timeout) * time.Second
 	return opts, nil
 }
 
 func scan(ctx context.Context) error {
-	if err := enableBluetooth(); err != nil {
-		return err
-	}
-	seen := make(map[string]bool)
-	return scanDevices(ctx, scanTime, func(r bluetooth.ScanResult) bool {
-		addr := r.Address.String()
-		if name := r.LocalName(); name != "" && !seen[addr] {
-			seen[addr] = true
-			fmt.Printf("%s  %s\n", addr, name)
+	_, err := withDeadline(ctx, scanTimeout, stopGrace, func(ctx context.Context) (struct{}, error) {
+		if err := enableBluetooth(); err != nil {
+			return struct{}{}, err
 		}
-		return false
+		seen := make(map[string]bool)
+		return struct{}{}, scanDevices(ctx, scanTime, func(r bluetooth.ScanResult) bool {
+			addr := r.Address.String()
+			if name := r.LocalName(); name != "" && !seen[addr] {
+				seen[addr] = true
+				fmt.Printf("%s  %s\n", addr, name)
+			}
+			return false
+		})
 	})
+	return err
 }
 
 func read(ctx context.Context, opts readOptions) error {
-	if err := enableBluetooth(); err != nil {
+	grace := stopGrace
+	if opts.watch > 0 {
+		grace = watchStopGrace
+	}
+	_, err := withDeadline(ctx, opts.timeout, grace, func(context.Context) (struct{}, error) {
+		return struct{}{}, enableBluetooth()
+	})
+	if err != nil {
 		return err
 	}
 	opts.color = supportsColor(os.Stdout)
 	clearFirst := opts.watch > 0 && !opts.json && supportsANSI(os.Stdout)
 	modes := opts.modes
 	for {
-		regs, encrypted, err := fetchAny(ctx, opts.address, modes, opts.verbose)
+		r, err := withDeadline(ctx, opts.timeout, grace, func(ctx context.Context) (reading, error) {
+			return fetchAny(ctx, opts.address, modes, opts.verbose)
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, errStuck) {
+			return err // further readings would get stuck too
 		}
 		if err == nil {
 			// Only now, so that the previous status stays on the screen while reading.
@@ -200,11 +234,11 @@ func read(ctx context.Context, opts readOptions) error {
 			}
 			if len(modes) > 1 {
 				if opts.verbose {
-					fmt.Fprintln(os.Stderr, "Encryption:", map[bool]string{true: "yes", false: "no"}[encrypted])
+					fmt.Fprintln(os.Stderr, "Encryption:", map[bool]string{true: "yes", false: "no"}[r.encrypted])
 				}
-				modes = []bool{encrypted} // keep using the mode that worked
+				modes = []bool{r.encrypted} // keep using the mode that worked
 			}
-			err = show(os.Stdout, decode(regs, opts.hoursPerUnit), opts)
+			err = show(os.Stdout, decode(r.regs, opts.hoursPerUnit), opts)
 		}
 		if opts.watch == 0 {
 			return err
@@ -220,16 +254,21 @@ func read(ctx context.Context, opts readOptions) error {
 	}
 }
 
+type reading struct {
+	regs      map[uint16]uint16
+	encrypted bool
+}
+
 // fetchAny tries the encryption modes in order. It moves on only when the
 // station did not start the handshake; other errors don't depend on the mode.
-func fetchAny(ctx context.Context, address string, modes []bool, verbose bool) (regs map[uint16]uint16, encrypted bool, err error) {
-	for _, encrypted = range modes {
-		regs, err = fetch(ctx, address, encrypted, verbose)
-		if !errors.Is(err, errNoChallenge) {
+func fetchAny(ctx context.Context, address string, modes []bool, verbose bool) (r reading, err error) {
+	for _, r.encrypted = range modes {
+		r.regs, err = fetch(ctx, address, r.encrypted, verbose)
+		if !errors.Is(err, errNoChallenge) || ctx.Err() != nil {
 			break
 		}
 	}
-	return regs, encrypted, err
+	return r, err
 }
 
 func show(w io.Writer, s status, opts readOptions) error {

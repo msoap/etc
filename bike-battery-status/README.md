@@ -18,6 +18,8 @@ Usage
 
     -watch N
         Repeat every N seconds
+    -timeout N
+        Give up a reading after N seconds (default 30)
     -json
         Print JSON
     -verbose
@@ -63,6 +65,7 @@ Notes
   * On macOS the address is a UUID assigned by the system, not a MAC address, use `scan` to find it
   * Close the phone app while reading
   * On macOS the terminal needs permission to use Bluetooth
+  * If Bluetooth stops responding, the utility exits with an error shortly after the timeout, also with `-watch`
   * Current and power are positive when charging, negative when discharging
   * A "cell" is a group of cells connected in parallel, the board can't measure them separately. For example, a pack of 65 cells with 13 voltages is 13S5P: 13 groups of 5 cells
   * MOS are the switches of the board that allow charging and discharging

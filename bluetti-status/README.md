@@ -18,6 +18,8 @@ Usage
 
     -watch N
         Repeat every N seconds
+    -timeout N
+        Give up a reading after N seconds (default 60)
     -json
         Print JSON
     -verbose
@@ -59,6 +61,8 @@ Notes
   * On macOS the address is a UUID assigned by the system, not a MAC address, use `scan` to find it
   * Close the Bluetti phone app while reading
   * On macOS the terminal needs permission to use Bluetooth
+  * If Bluetooth stops responding, the utility exits with an error shortly after the timeout, also with `-watch`
+  * With `-timeout` below about 40 seconds, set `-encryption off` for a station without encryption: detecting that takes 20 seconds and a second connection
   * Battery status is one of: idle, charging, discharging, floating. Time to full is shown only when charging, time to empty only when discharging (JSON always has both)
   * If the time to full/empty doesn't match the station's display, try `-time-unit min`: some models may use minutes
   * Values that the station doesn't provide are not shown
