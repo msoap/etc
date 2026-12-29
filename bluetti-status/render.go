@@ -138,12 +138,6 @@ func render(s status, verbose, color bool) string {
 	if s.BatteryTempC != nil {
 		row("", "Temperature", fmt.Sprint(*s.BatteryTempC), "°C", "")
 	}
-	if s.HealthPercent != 0 {
-		row("", "Health", fmt.Sprint(s.HealthPercent), "%", "")
-	}
-	if s.BatteryCycles != nil {
-		row("", "Cycles", fmt.Sprint(*s.BatteryCycles), "", "")
-	}
 	if s.ChargingMode != "" {
 		text("", "Charge mode", s.ChargingMode)
 	}

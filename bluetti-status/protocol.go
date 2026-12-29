@@ -37,7 +37,7 @@ var optionalBlocks = []block{
 	{regACInVoltage, 2},  // voltage, current
 	{regACSwitch, 2},     // AC, DC
 	{regChargingMode, 1}, // charging mode
-	{regPack, 6},         // voltage, current, SOC, health, temperature, cycles
+	{regPack, 6},         // voltage, current, SOC, unconfirmed, temperature, unconfirmed
 	{regPackItem, 7},     // unknown, then lowest and highest: cell voltage, its number, temperature
 }
 
@@ -79,10 +79,10 @@ const regEnergy = 150 // 32-bit totals in 0.1 kWh
 // From bluetti-bt-connect-lib, devices/ep2000.py and tests/ebox_status_test.py.
 // voltkeeper has another layout here, which doesn't match real stations.
 const (
-	regPack       = 6003 // all packs together
-	regPackHealth = 6006 // in percent
-	regPackTemp   = 6007 // 0 on some stations
-	regPackCycles = 6008 // only voltkeeper has this one, not confirmed
+	// All packs together. 6006 and 6008 are said to be the health and the cycle count, but on
+	// a real AC70P they don't change after charging and discharging, so they are only in raw values.
+	regPack     = 6003
+	regPackTemp = 6007 // 0 on some stations
 	// One pack. 6115 is the average temperature on EP2000, but not on portable stations.
 	regPackItem = 6115
 	// Not from the library: 6120 and 6121 look like the lowest and the highest temperature
@@ -359,8 +359,6 @@ type status struct {
 	BatteryV      float64  `json:"battery_v"`
 	BatteryA      float64  `json:"battery_a"`
 	BatteryTempC  *int     `json:"battery_temp_c,omitempty"`
-	HealthPercent uint16   `json:"battery_health_percent,omitempty"` // 0 when unknown
-	BatteryCycles *uint16  `json:"battery_cycles,omitempty"`
 	ChargingMode  string   `json:"charging_mode,omitempty"`
 	DCInW         uint32   `json:"dc_in_w"`
 	ACInW         uint32   `json:"ac_in_w"`
@@ -476,10 +474,6 @@ func decode(regs map[uint16]uint16, hoursPerUnit float64) status {
 		Alarms:       decodeBits(regs, alarmBlock, alarmNames),
 		Faults:       decodeBits(regs, faultBlock, faultNames),
 		Raw:          make(map[uint16]uint16),
-	}
-	s.HealthPercent = regs[regPackHealth]
-	if has(regPackCycles) {
-		s.BatteryCycles = new(regs[regPackCycles])
 	}
 	if has(regChargingMode) {
 		s.ChargingMode = chargingMode(regs[regChargingMode])
